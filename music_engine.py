@@ -32,7 +32,8 @@ def _envelope(length: int, sample_rate: int, attack: float = 0.02, release: floa
     return env
 
 def _tone(freq: float, duration: float, sample_rate: int, kind: str = "sine") -> np.ndarray:
-    count = max(1, int(duration * sample_rate))
+    # Round rather than truncate to avoid floating-point off-by-one sample lengths.
+    count = max(1, int(round(duration * sample_rate)))
     t = np.arange(count, dtype=np.float32) / sample_rate
     if kind == "triangle":
         phase = (freq * t) % 1.0
@@ -75,7 +76,11 @@ def generate_track(mood: str = "Calm", bpm: int = 100, duration_seconds: int = 2
             continue
         pad = np.zeros(length, dtype=np.float32)
         for note in chord_notes:
-            pad += _tone(midi_to_hz(note - 12), length / sample_rate, sample_rate, chord_kind)[:length] / len(chord_notes)
+            tone = _tone(midi_to_hz(note - 12), length / sample_rate, sample_rate, chord_kind)
+            # Defensive padding/truncation guarantees matching array shapes.
+            if tone.size < length:
+                tone = np.pad(tone, (0, length - tone.size))
+            pad += tone[:length] / len(chord_notes)
         mix[start:end] += 0.20 * pad
 
     beat_count = int(math.ceil(duration_seconds / beat))
@@ -86,7 +91,8 @@ def generate_track(mood: str = "Calm", bpm: int = 100, duration_seconds: int = 2
             break
         degree = progression[(beat_index // 4) % len(progression)]
         note = root - 12 + scale[degree % len(scale)]
-        mix[start:start + length] += 0.22 * _tone(midi_to_hz(note), length / sample_rate, sample_rate)[:length]
+        tone = _tone(midi_to_hz(note), length / sample_rate, sample_rate)
+        mix[start:start + length] += 0.22 * tone[:length]
 
     step = beat / (2 if mood in ("Happy", "Energetic") else 1)
     note_count = int(math.ceil(duration_seconds / step))
@@ -97,7 +103,8 @@ def generate_track(mood: str = "Calm", bpm: int = 100, duration_seconds: int = 2
             break
         note = root + int(rng.choice(scale)) + int(rng.choice([0, 12, 12, 24]))
         velocity = 0.16 if mood in ("Calm", "Sad") else 0.20
-        mix[start:start + length] += velocity * _tone(midi_to_hz(note), length / sample_rate, sample_rate, "triangle")[:length]
+        tone = _tone(midi_to_hz(note), length / sample_rate, sample_rate, "triangle")
+        mix[start:start + length] += velocity * tone[:length]
 
     fade_n = min(total, int(sample_rate * 0.5))
     if fade_n:
